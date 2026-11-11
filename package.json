@@ -1,0 +1,17 @@
+{
+  "name": "distill-extension",
+  "version": "1.0.0",
+  "description": "Chrome extension that summarizes the current page with Gemini, Groq or Ollama.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "validate": "node scripts/validate-manifest.mjs",
+    "check": "node --test && node scripts/validate-manifest.mjs",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
