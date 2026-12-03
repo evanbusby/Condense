@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Distill</title>
+    <link rel="stylesheet" href="../ui/theme.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="../../icons/icon48.png" alt="" width="24" height="24" />
+      <h1>Distill</h1>
+      <button id="settings" class="icon" title="Settings" aria-label="Open settings">&#9881;</button>
+    </header>
+
+    <section id="page" aria-live="polite">
+      <div id="page-title" class="title">Loading…</div>
+      <div id="page-meta" class="meta" hidden></div>
+    </section>
+
+    <section class="controls">
+      <label>
+        Length
+        <select id="length"></select>
+      </label>
+      <label>
+        Format
+        <select id="format"></select>
+      </label>
+    </section>
+
+    <section class="actions">
+      <button id="summarize" class="primary">Summarize this page</button>
+      <button id="cancel" hidden>Cancel</button>
+    </section>
+
+    <div id="status" class="status" role="status" hidden></div>
+    <div id="error" class="error" role="alert" hidden>
+      <span id="error-text"></span>
+      <button id="error-settings" hidden>Open settings</button>
+    </div>
+
+    <section id="result-wrap" hidden>
+      <div id="result" class="result" aria-live="polite"></div>
+      <div class="actions secondary">
+        <button id="copy">Copy summary</button>
+        <button id="regenerate">Regenerate</button>
+      </div>
+    </section>
+
+    <footer id="provider" class="provider"></footer>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
