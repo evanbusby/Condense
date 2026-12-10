@@ -1,0 +1,199 @@
+# Distill
+
+A Chrome extension that summarizes the current web page (or just your selection) with a swappable LLM backend: Google Gemini, Groq, or a local Ollama model. All free to use.
+
+## Features
+
+- **One-click summaries** from the toolbar popup, with page title, loading state and clear error messages.
+- **Streaming output**: the summary renders token by token as it arrives.
+- **Length** (short / medium / detailed) and **format** (bullets / paragraph / TL;DR + key takeaways). Your last choices are remembered.
+- **Three providers** behind one interface: Gemini, Groq (OpenAI-compatible) and Ollama (local). Model names are configurable.
+- **Selection aware**: select text on the page and Distill summarizes only that, and says so.
+- **Long pages** are handled with map-reduce summarization (chunk, summarize each chunk, summarize the summaries).
+- **Cache** of recent summaries (last 50) with a **Regenerate** button that bypasses it.
+- **Copy summary**, **Cancel** (aborts the network request), keyboard shortcut (`Alt+Shift+D`, rebindable at `chrome://extensions/shortcuts`), and light/dark theme that follows your system.
+- **Options page** with per-provider "Test connection" buttons. API keys are stored only in `chrome.storage.local` and are never displayed in full or logged.
+
+## Install
+
+Distill has no build step.
+
+1. Download or clone this folder.
+2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and select the project folder (the one containing `manifest.json`).
+4. Click the puzzle-piece icon and pin **Distill**.
+5. Open the extension's **Settings** (gear icon in the popup), pick a provider and add a key (or set up Ollama). Use **Test connection** to confirm.
+
+Requires Chrome 116 or newer.
+
+## Getting a free API key
+
+**Gemini** (default provider)
+1. Go to <https://aistudio.google.com/apikey> and sign in with a Google account.
+2. Click **Create API key** and copy it.
+3. In Distill's settings, paste it under *Google Gemini*.
+
+**Groq**
+1. Go to <https://console.groq.com/keys> and sign up.
+2. Click **Create API Key** and copy it.
+3. Paste it under *Groq* in Distill's settings.
+
+Free tiers have rate limits. If you hit one, Distill shows a "rate limit reached" message; wait a minute or try a shorter summary.
+
+## Setting up Ollama (local, no key)
+
+1. Install Ollama from <https://ollama.com> and pull a model: `ollama pull llama3.2`
+2. Select *Ollama (local)* in Distill's settings. The default URL is `http://localhost:11434`.
+3. **Allow the extension to call Ollama.** Ollama rejects requests from browser extensions (HTTP 403) unless their origin is allowed. Set `OLLAMA_ORIGINS` and restart Ollama:
+
+   | OS | How |
+   | --- | --- |
+   | macOS | `launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"` then restart the Ollama app |
+   | Linux (systemd) | `sudo systemctl edit ollama.service`, add `Environment="OLLAMA_ORIGINS=chrome-extension://*"`, then `sudo systemctl restart ollama` |
+   | Windows | Set a user environment variable `OLLAMA_ORIGINS` = `chrome-extension://*` (Settings, then Environment Variables), then quit and restart Ollama |
+   | Foreground | `OLLAMA_ORIGINS="chrome-extension://*" ollama serve` |
+
+4. Click **Test connection** in Distill's settings.
+
+If Distill says it "could not reach Ollama", Ollama is either not running or not accepting the extension's origin. Both cases are covered by the steps above.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        P[Popup UI<br/>controls, streaming render]
+        B[Service worker<br/>session + provider calls]
+        C[Content script<br/>Readability extract]
+        S[(chrome.storage.local<br/>settings, keys, cache)]
+    end
+    P -- "port: SUMMARIZE / CANCEL" --> B
+    B -- "CHUNK / PROGRESS / DONE / ERROR" --> P
+    B -- "executeScript (on demand)" --> C
+    C -- "title, text, selection?" --> B
+    B <--> S
+    B -- "HTTPS, streaming" --> G[Gemini API]
+    B -- "HTTPS, streaming" --> Q[Groq API]
+    B -- "HTTP, streaming" --> O[Ollama on localhost]
+```
+
+Flow of one request:
+
+1. The popup opens a port to the service worker and sends `SUMMARIZE` (tab id, length, format).
+2. The worker checks settings (provider, key), injects `vendor/Readability.js` and `src/content/extract.js` into the tab, and gets back the selection, or the article text, or `document.body.innerText` as a fallback.
+3. The text is whitespace-normalized. If a cached summary exists for URL + provider + model + length + format, it is returned immediately.
+4. Otherwise `summarizer.js` either sends one request, or, if the text exceeds the provider's budget, chunks it (`lib/chunking.js`), summarizes each chunk, and streams a final "combine" summary.
+5. Each streamed token is forwarded to the popup, which re-renders the Markdown at most once per animation frame. The finished summary is cached (oldest entries are evicted beyond 50).
+
+## Project structure
+
+```
+manifest.json
+icons/                     16/48/128 px PNGs (generated by scripts/generate-icons.mjs)
+vendor/
+  Readability.js           Mozilla Readability 0.6.0 (Apache-2.0), unmodified
+  LICENSE-Readability.md
+src/
+  background.js            service worker: port handling, page injection
+  session.js               one summarize request end-to-end (testable, no chrome.* of its own)
+  summarizer.js            single-request vs map-reduce orchestration
+  prompts.js               ALL prompt templates and length/format definitions
+  settings.js              settings/prefs storage, key masking
+  cache.js                 cache key + eviction (pure) and storage wrapper
+  constants.js, errors.js
+  content/extract.js       injected extractor (Readability + innerText fallback + selection)
+  lib/
+    chunking.js            pure chunk splitter
+    text.js                whitespace, URL and hash helpers
+    markdown.js            tiny safe Markdown parser for rendering
+  providers/
+    index.js               registry + testConnection()
+    gemini.js groq.js ollama.js
+    http.js                shared POST + error mapping
+    stream.js              line / SSE readers over a byte stream
+  popup/                   popup.html / .css / .js
+  options/                 options.html / .css / .js
+  ui/theme.css             shared light/dark tokens
+test/                      node:test unit tests
+scripts/
+  validate-manifest.mjs    manifest + file-reference checks
+  generate-icons.mjs
+```
+
+## Permissions
+
+| Permission | Why |
+| --- | --- |
+| `activeTab` | Lets the extension read the tab you invoked it on (title, URL, injected extractor) only after you click the icon or use the shortcut. No access to other tabs. |
+| `scripting` | Needed to inject the extractor into that tab (`chrome.scripting.executeScript`). |
+| `storage` | Saves settings, API keys, your last length/format and the summary cache in `chrome.storage.local`. |
+| `https://generativelanguage.googleapis.com/*` | Gemini API requests. |
+| `https://api.groq.com/*` | Groq API requests. |
+| `http://localhost/*`, `http://127.0.0.1/*` | Ollama (any port). Needed so the extension can call a local server. Remote Ollama hosts are intentionally not supported. |
+
+No `tabs`, `<all_urls>`, `history`, or remote-code permissions are requested.
+
+## Running tests
+
+Requires Node 20+ (tested on Node 24). No dependencies to install.
+
+```sh
+npm test                   # node --test: chunking, prompts, cache, providers, session, helpers
+npm run validate           # manifest + referenced files + import resolution
+npm run check              # both
+```
+
+## Adding a new provider
+
+1. Create `src/providers/myprovider.js` with a default export:
+
+   ```js
+   export default {
+     id: 'myprovider',
+     label: 'My Provider',
+     needsKey: true,                 // shows an API key field
+     keyHelpUrl: 'https://…',        // optional link shown under the key field
+     defaultModel: 'some-model',
+     maxChunkChars: 20_000,          // input budget per request (~4 chars per token)
+     async *summarize({ text, options, signal }) {
+       // text: the user prompt. options: { model, apiKey, baseUrl, system }
+       // yield strings (text chunks) as they stream in; honor `signal`.
+     },
+   };
+   ```
+2. Add it to the `PROVIDERS` array in `src/providers/index.js` (one import and one array entry).
+3. If it talks to a new domain, add that origin to `host_permissions` in `manifest.json` and to the allow-list in `scripts/validate-manifest.mjs`.
+4. Reuse `postJson` (`providers/http.js`) for error mapping and `readSseData` / `readLines` (`providers/stream.js`) for parsing; export your parser so it can be tested with a mocked stream (see `test/providers.test.js`).
+
+The options page and popup pick the provider up automatically.
+
+## Privacy
+
+- **What leaves your browser:** the text of the page (or selection) you ask Distill to summarize, plus the page title and your length/format instructions, sent to the provider you selected, and only when you click Summarize, Regenerate or Test connection. Nothing is sent automatically in the background.
+- **Where it goes:** Gemini -> `generativelanguage.googleapis.com` (Google). Groq -> `api.groq.com`. Ollama -> your own machine (`localhost`); nothing leaves your computer. Read each provider's terms: free tiers may use submitted data to improve their models (Google's free tier does).
+- **What stays local:** API keys, settings, and cached summaries live in `chrome.storage.local`. They are not synced to your Google account. Keys are sent only to their own provider, as a request header (never in a URL), and are never logged or shown in full.
+- **Distill itself** has no server, no analytics and no telemetry.
+- Avoid summarizing pages with sensitive content (banking, private email, medical records) via cloud providers; use Ollama for those.
+- Uninstalling the extension deletes its stored data.
+
+## Design decisions and tradeoffs
+
+- **LLM calls run in the service worker, not the popup.** The popup dies as soon as it loses focus, and the worker keeps keys away from UI code. The tradeoff is that the worker can be suspended after ~30s of silence, so the popup sends a ping every 20s over the port. Closing the popup still cancels the request, to avoid burning free-tier quota on an unseen result (so an unfinished summary is lost and not cached).
+- **No build step, vanilla ES modules.** Easy to read and load unpacked. The cost is that the injected extractor must be a classic script and can't `import`, so the shared helpers (whitespace normalization) run in the worker instead.
+- **Character budgets instead of a tokenizer.** About 4 characters per token is a good enough safety margin without shipping a tokenizer. Budgets are per provider (Gemini 200k chars, Groq 20k, Ollama 14k) because free-tier limits differ.
+- **Map-reduce is sequential.** Parallel chunk requests would be faster but would trip free-tier rate limits. The final combine step is the only one that streams to the UI.
+- **Readability with a fallback.** Readability output under 500 characters is treated as a failed article detection (dashboards, listings, web apps), and the visible `innerText` of the page is used instead.
+- **Cache evicts by oldest stored.** It is simple and predictable. Hits do not refresh an entry's age.
+- **Minimal Markdown renderer.** The model's output is parsed to data and built with `textContent`, so it can never inject HTML.
+- **Prompt-injection hygiene.** Page text is wrapped in tags and the system prompt tells the model to treat it as data. That reduces, but cannot eliminate, the risk.
+
+## Assumptions
+
+- Default models (`gemini-flash-latest`, `llama-3.3-70b-versatile`, `llama3.2`) were chosen as of this writing. Model names change, which is why they are editable in settings; if a provider returns "model not found", pick a current one from its docs.
+- The shortcut `Alt+Shift+D` was chosen to avoid common conflicts; Chrome may skip it if another extension already claimed it.
+- Selected text is read from the top frame only.
+- Local `file://` pages need "Allow access to file URLs" enabled for the extension in `chrome://extensions`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Bundles Mozilla Readability (Apache-2.0), see [`vendor/LICENSE-Readability.md`](vendor/LICENSE-Readability.md).
